@@ -37,7 +37,6 @@ function validateId(id) {
     return /^[1-9]\d*$/.test(id);
 }
 
-// Проверка целого положительного числа из query-параметра
 function parsePositiveInteger(value, defaultValue, maxValue = Number.MAX_SAFE_INTEGER) {
     if (value === undefined) return defaultValue;
 
@@ -107,7 +106,7 @@ app.get('/api/tasks', async (req, res) => {
             ? `WHERE ${conditions.join(' AND ')}`
             : '';
 
-        // Сначала считаем все совпадения без пагинации
+        // Подсчёт общего количества совпадений
         const countResult = await pool.query(
             `SELECT COUNT(*)::int AS total
              FROM tasks
@@ -123,7 +122,7 @@ app.get('/api/tasks', async (req, res) => {
 
         const offset = (page - 1) * limit;
 
-        // Получаем только записи нужной страницы
+        // Получение задач текущей страницы
         const pageValues = [...values, limit, offset];
 
         const itemsResult = await pool.query(
@@ -150,7 +149,43 @@ app.get('/api/tasks', async (req, res) => {
     }
 });
 
-// POST /api/tasks
+// GET /api/tasks/stats — статистика всех задач
+app.get('/api/tasks/stats', async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (
+                    WHERE completed = TRUE
+                )::int AS completed,
+                COUNT(*) FILTER (
+                    WHERE completed = FALSE
+                )::int AS active
+             FROM tasks`
+        );
+
+        const total = result.rows[0].total;
+        const completed = result.rows[0].completed;
+        const active = result.rows[0].active;
+
+        const completionPercent = total === 0
+            ? 0
+            : Math.round((completed / total) * 100);
+
+        res.json({
+            total,
+            completed,
+            active,
+            completion_percent: completionPercent
+        });
+
+    } catch (error) {
+        console.error(error);
+        return sendError(res, 500, 'Ошибка получения статистики');
+    }
+});
+
+// POST /api/tasks — добавление задачи
 app.post('/api/tasks', async (req, res) => {
     try {
         const body = req.body;
@@ -200,7 +235,7 @@ app.post('/api/tasks', async (req, res) => {
     }
 });
 
-// PATCH /api/tasks/:id
+// PATCH /api/tasks/:id — изменение задачи
 app.patch('/api/tasks/:id', async (req, res) => {
     try {
         const id = req.params.id;
@@ -278,7 +313,7 @@ app.patch('/api/tasks/:id', async (req, res) => {
     }
 });
 
-// DELETE /api/tasks/:id
+// DELETE /api/tasks/:id — удаление задачи
 app.delete('/api/tasks/:id', async (req, res) => {
     try {
         const id = req.params.id;
@@ -307,21 +342,23 @@ app.delete('/api/tasks/:id', async (req, res) => {
     }
 });
 
-// Несуществующие маршруты
+// Обработка несуществующих маршрутов
 app.use((req, res) => {
     return sendError(res, 404, 'Маршрут не найден');
 });
 
-// Ошибки JSON и сервера
+// Обработка ошибок JSON и сервера
 app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') {
         return sendError(res, 400, 'Некорректный формат JSON');
     }
 
     console.error(err);
+
     return sendError(res, 500, 'Внутренняя ошибка сервера');
 });
 
+// Запуск сервера после подключения к БД
 pool.query('SELECT 1')
     .then(() => {
         console.log('PostgreSQL connected');
